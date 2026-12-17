@@ -62,6 +62,8 @@ fun ConfirmacionScreen(
                 Text("Categoría: ${solicitud.categoria}")
                 InsigniaEstado(solicitud.estado)
                 Text("Creada: ${formatearFecha(solicitud.fechaCreacion)}")
+                // QR con el código: el técnico o coordinador lo puede escanear para abrir la solicitud
+                CodigoQr(solicitud.codigo)
 
                 Text(
                     text = "Mensaje preparado para WhatsApp",

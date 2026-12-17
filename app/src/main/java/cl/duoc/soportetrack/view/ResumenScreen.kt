@@ -19,10 +19,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import cl.duoc.soportetrack.model.Perfiles
 import cl.duoc.soportetrack.viewmodel.SolicitudesViewModel
 
-// Panel del administrador: las cantidades se calculan desde los registros guardados en Room
+// Panel de coordinador y administrador: las cantidades se calculan desde las solicitudes sincronizadas
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ResumenScreen(
@@ -45,9 +44,9 @@ fun ResumenScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (estado.usuario?.perfil != Perfiles.ADMINISTRADOR) {
+            if (estado.usuario?.rol()?.puedeVerResumen() != true) {
                 Text(
-                    text = "Solo el administrador puede ver el resumen",
+                    text = "Solo coordinadores y administradores pueden ver el resumen",
                     color = MaterialTheme.colorScheme.error
                 )
             } else {

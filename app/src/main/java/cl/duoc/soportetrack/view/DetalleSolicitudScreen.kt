@@ -7,29 +7,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import cl.duoc.soportetrack.model.Acciones
 import cl.duoc.soportetrack.model.Categorias
-import cl.duoc.soportetrack.model.DatosFicticios
 import cl.duoc.soportetrack.model.EvidenciasFicticias
 import cl.duoc.soportetrack.model.Perfiles
 import cl.duoc.soportetrack.model.Prioridades
 import cl.duoc.soportetrack.model.formatearFecha
 import cl.duoc.soportetrack.viewmodel.SolicitudesViewModel
+import coil.compose.AsyncImage
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetalleSolicitudScreen(
     navController: NavController,
@@ -40,10 +49,14 @@ fun DetalleSolicitudScreen(
     val usuario = estado.usuario
     val acciones = estado.acciones
 
+    // Recursos nativos para adjuntar una foto como evidencia
+    val fotos = rememberAccionesFoto(
+        onFoto = viewModel::onAdjuntarFoto,
+        onError = viewModel::onErrorRecurso
+    )
+
     Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(solicitud?.codigo ?: "Detalle") })
-        }
+        topBar = { BarraSuperior(solicitud?.codigo ?: "Detalle") { navController.popBackStack() } }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -62,9 +75,11 @@ fun DetalleSolicitudScreen(
             // ===== Antecedentes =====
             Text(text = solicitud.titulo, style = MaterialTheme.typography.headlineSmall)
             InsigniaEstado(solicitud.estado)
+            MensajeAnimado(texto = estado.mensaje, esError = estado.mensajeEsError)
             if (estado.idsAtrasadas.contains(solicitud.id)) {
                 Text(text = "⚠ Solicitud atrasada", color = MaterialTheme.colorScheme.error)
             }
+            Seccion(titulo = "Antecedentes") {
             Text(solicitud.descripcion)
             Text("Cliente: ${solicitud.clienteNombre} (${solicitud.empresa})")
             Text("Categoría: ${solicitud.categoria}")
@@ -87,21 +102,31 @@ fun DetalleSolicitudScreen(
             if (solicitud.motivoCancelacion.isNotBlank()) {
                 Text("Motivo de cancelación: ${solicitud.motivoCancelacion}")
             }
+            }
+
+            // ===== Código QR de la solicitud (se puede escanear desde la lista) =====
+            Seccion(titulo = "Código QR") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CodigoQr(solicitud.codigo)
+                    Text(
+                        "  Escanéalo con \"Escanear QR\" para abrir esta solicitud",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
 
             // ===== Acciones permitidas para este perfil y estado =====
             if (acciones.isNotEmpty()) {
                 Text(text = "Acciones", style = MaterialTheme.typography.titleMedium)
 
-                OutlinedTextField(
-                    value = estado.comentario,
-                    onValueChange = viewModel::onComentarioChange,
-                    label = { Text("Comentario, respuesta, solución o motivo") },
-                    modifier = Modifier.fillMaxWidth()
+                CampoTexto(
+                    valor = estado.comentario,
+                    onCambio = viewModel::onComentarioChange,
+                    etiqueta = "Comentario, respuesta, solución o motivo",
+                    icono = Icons.AutoMirrored.Filled.Comment,
+                    error = null,
+                    lineas = 2
                 )
-            }
-
-            estado.mensaje?.let {
-                Text(text = it, color = MaterialTheme.colorScheme.primary)
             }
 
             if (acciones.contains(Acciones.TOMAR_REVISION)) {
@@ -125,7 +150,7 @@ fun DetalleSolicitudScreen(
                 if (estado.panelAbierto == Acciones.ASIGNAR) {
                     SelectorOpciones(
                         "Técnico",
-                        DatosFicticios.tecnicos().map { it.nombre },
+                        estado.tecnicos.map { it.nombre },
                         solicitud.responsableNombre,
                         viewModel::onAsignar
                     )
@@ -153,6 +178,16 @@ fun DetalleSolicitudScreen(
                 BotonAccion(Acciones.EVIDENCIA) { viewModel.onAbrirPanel(Acciones.EVIDENCIA) }
                 if (estado.panelAbierto == Acciones.EVIDENCIA) {
                     Text("El comentario escrito se guarda como descripción del archivo")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = fotos.tomarFoto, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null)
+                            Text(" Tomar foto")
+                        }
+                        OutlinedButton(onClick = fotos.elegirDeGaleria, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                            Text(" Galería")
+                        }
+                    }
                     SelectorOpciones(
                         "Archivo de prueba (PNG, JPG o PDF hasta 5 MB)",
                         EvidenciasFicticias.todas.map { it.nombre },
@@ -176,6 +211,16 @@ fun DetalleSolicitudScreen(
             if (acciones.contains(Acciones.CANCELAR)) {
                 BotonAccion(Acciones.CANCELAR, viewModel::onCancelar)
             }
+            // DELETE en ms-solicitudes: solo Administrador y solicitudes cerradas o canceladas
+            if (acciones.contains(Acciones.ELIMINAR)) {
+                Button(
+                    onClick = { viewModel.onEliminar { navController.popBackStack() } },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(Acciones.ELIMINAR)
+                }
+            }
 
             // ===== Evidencias =====
             Text(text = "Evidencias (${estado.evidenciasSeleccionada.size})", style = MaterialTheme.typography.titleMedium)
@@ -183,6 +228,17 @@ fun DetalleSolicitudScreen(
                 Text("Sin archivos adjuntos")
             }
             estado.evidenciasSeleccionada.forEach { evidencia ->
+                if (evidencia.uri.isNotBlank()) {
+                    AsyncImage(
+                        model = evidencia.uri,
+                        contentDescription = evidencia.nombreArchivo,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                }
                 Text("📎 ${evidencia.nombreArchivo} · ${evidencia.tipo.uppercase()} · ${evidencia.tamanoKb} KB")
                 Text("Adjuntado por ${evidencia.usuarioNombre} el ${formatearFecha(evidencia.fecha)} · ${evidencia.estadoRevision}")
                 if (evidencia.descripcion.isNotBlank()) {
@@ -214,7 +270,7 @@ fun DetalleSolicitudScreen(
                 }
             }
 
-            Button(onClick = { navController.popBackStack() }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { navController.popBackStack() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Volver")
             }
         }
@@ -227,3 +283,4 @@ fun BotonAccion(texto: String, onClick: () -> Unit) {
         Text(texto)
     }
 }
+
