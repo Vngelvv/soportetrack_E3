@@ -5,10 +5,15 @@ import androidx.room.PrimaryKey
 
 // ===== Tablas de Room (guía "Persistencia local con Room") =====
 // Las fechas se guardan como milisegundos (Long). 0 significa "sin fecha".
+//
+// Almacenamiento LOCAL vs EXTERNO:
+//  - solicitudes: la fuente oficial es ms-solicitudes; Room guarda una COPIA (caché)
+//    para mostrar la lista sin conexión. El id es el mismo que asigna el microservicio.
+//  - historial, evidencias (fotos) y avisos: solo viven en el teléfono (Room + archivos).
 
 @Entity(tableName = "solicitudes")
 data class SolicitudEntity(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    @PrimaryKey val id: Int = 0,
     val codigo: String,
     val clienteCorreo: String,
     val clienteNombre: String,
@@ -55,10 +60,11 @@ data class EvidenciaEntity(
     val fecha: Long,
     val usuarioNombre: String,
     val descripcion: String = "",
-    val estadoRevision: String = "Pendiente de revisión"
+    val estadoRevision: String = "Pendiente de revisión",
+    val uri: String = ""   // foto real guardada en el teléfono ("" = archivo ficticio)
 )
 
-// Aviso simulado. destinatario = correo de un usuario o el perfil "Administrador"
+// Aviso simulado. destinatario = correo de un usuario o "Gestión" (coordinadores y administradores)
 @Entity(tableName = "avisos")
 data class AvisoEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,

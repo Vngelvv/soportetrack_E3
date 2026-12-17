@@ -47,7 +47,12 @@ data class SolicitudesUiState(
     val acciones: List<String> = emptyList(),
     val panelAbierto: String = "",
     val comentario: String = "",
-    val mensaje: String? = null
+    val mensaje: String? = null,
+    val mensajeEsError: Boolean = false,
+    // Datos del servidor
+    val tecnicos: List<Usuario> = DatosFicticios.tecnicos(),
+    val sincronizando: Boolean = false,
+    val avisoConexion: String? = null   // != null cuando se muestran datos locales por falta de conexión
 )
 
 // Resultado de una acción: lo que se debe guardar en Room
@@ -84,41 +89,46 @@ object Acciones {
     val REABRIR = "Solicitar reapertura"
     val CERRAR = "Cerrar solicitud"
     val CANCELAR = "Cancelar solicitud"
+    val ELIMINAR = "Eliminar solicitud"
 
     val todas = listOf(
         TOMAR_REVISION, CLASIFICAR, PRIORIZAR, ASIGNAR, SOLICITAR_INFO,
         RESPONDER_INFO, COMENTAR, INICIAR, AVANCE, EVIDENCIA, SOLUCION,
-        CONFIRMAR, REABRIR, CERRAR, CANCELAR
+        CONFIRMAR, REABRIR, CERRAR, CANCELAR, ELIMINAR
     )
 }
 
 fun reglaDe(accion: String): ReglaAccion {
     val cliente = Perfiles.CLIENTE
-    val admin = Perfiles.ADMINISTRADOR
     val tecnico = Perfiles.TECNICO
+    val admin = Perfiles.ADMINISTRADOR
+    // Coordinador y administrador comparten la gestión de solicitudes
+    val gestores = listOf(Perfiles.COORDINADOR, Perfiles.ADMINISTRADOR)
 
     return when (accion) {
-        Acciones.TOMAR_REVISION -> ReglaAccion(listOf(admin), listOf(Estados.RECIBIDA))
-        Acciones.CLASIFICAR -> ReglaAccion(listOf(admin), Estados.activos)
-        Acciones.PRIORIZAR -> ReglaAccion(listOf(admin), Estados.activos)
+        Acciones.TOMAR_REVISION -> ReglaAccion(gestores, listOf(Estados.RECIBIDA))
+        Acciones.CLASIFICAR -> ReglaAccion(gestores, Estados.activos)
+        Acciones.PRIORIZAR -> ReglaAccion(gestores, Estados.activos)
         Acciones.ASIGNAR -> ReglaAccion(
-            listOf(admin),
+            gestores,
             listOf(Estados.EN_REVISION, Estados.ASIGNADA, Estados.EN_PROCESO)
         )
         Acciones.SOLICITAR_INFO -> ReglaAccion(
-            listOf(admin, tecnico),
+            gestores + tecnico,
             listOf(Estados.EN_REVISION, Estados.ASIGNADA, Estados.EN_PROCESO)
         )
         Acciones.RESPONDER_INFO -> ReglaAccion(listOf(cliente), listOf(Estados.PENDIENTE_INFO))
-        Acciones.COMENTAR -> ReglaAccion(listOf(cliente, admin, tecnico), Estados.activos + Estados.RESUELTA)
+        Acciones.COMENTAR -> ReglaAccion(listOf(cliente, tecnico) + gestores, Estados.activos + Estados.RESUELTA)
         Acciones.INICIAR -> ReglaAccion(listOf(tecnico), listOf(Estados.ASIGNADA))
         Acciones.AVANCE -> ReglaAccion(listOf(tecnico), listOf(Estados.EN_PROCESO))
         Acciones.EVIDENCIA -> ReglaAccion(listOf(cliente, tecnico), Estados.activos)
         Acciones.SOLUCION -> ReglaAccion(listOf(tecnico), listOf(Estados.EN_PROCESO))
         Acciones.CONFIRMAR -> ReglaAccion(listOf(cliente), listOf(Estados.RESUELTA))
         Acciones.REABRIR -> ReglaAccion(listOf(cliente), listOf(Estados.RESUELTA, Estados.CERRADA))
-        Acciones.CERRAR -> ReglaAccion(listOf(admin), listOf(Estados.RESUELTA))
-        Acciones.CANCELAR -> ReglaAccion(listOf(admin), Estados.activos)
+        Acciones.CERRAR -> ReglaAccion(gestores, listOf(Estados.RESUELTA))
+        Acciones.CANCELAR -> ReglaAccion(gestores, Estados.activos)
+        // Solo el administrador elimina, y solo solicitudes terminadas
+        Acciones.ELIMINAR -> ReglaAccion(listOf(admin), listOf(Estados.CERRADA, Estados.CANCELADA))
         else -> ReglaAccion(emptyList(), emptyList())
     }
 }
@@ -156,13 +166,10 @@ fun accionesDisponibles(solicitud: SolicitudEntity, usuario: Usuario): List<Stri
 //  Consultas: visibilidad, filtros, atrasos y resumen
 // ===================================================================
 
-// Cliente: solo las suyas. Técnico: solo las asignadas. Administrador: todas.
+// Cliente: solo las suyas. Técnico: solo las asignadas. Coordinador y administrador: todas.
+// Polimorfismo: cada Rol implementa solicitudesVisibles a su manera (ver Roles.kt)
 fun solicitudesPermitidas(todas: List<SolicitudEntity>, usuario: Usuario): List<SolicitudEntity> {
-    return when (usuario.perfil) {
-        Perfiles.CLIENTE -> todas.filter { it.clienteCorreo == usuario.correo }
-        Perfiles.TECNICO -> todas.filter { it.responsableCorreo == usuario.correo }
-        else -> todas
-    }
+    return usuario.rol().solicitudesVisibles(todas, usuario)
 }
 
 fun esAtrasada(solicitud: SolicitudEntity, ahora: Long): Boolean {
@@ -193,7 +200,11 @@ fun filtrarSolicitudes(
     }
 }
 
-fun calcularResumen(lista: List<SolicitudEntity>, ahora: Long): ResumenSolicitudes {
+fun calcularResumen(
+    lista: List<SolicitudEntity>,
+    ahora: Long,
+    tecnicos: List<Usuario> = DatosFicticios.tecnicos()
+): ResumenSolicitudes {
     val porEstado = Estados.todos.map { estado ->
         estado to lista.count { it.estado == estado }
     }
@@ -201,7 +212,7 @@ fun calcularResumen(lista: List<SolicitudEntity>, ahora: Long): ResumenSolicitud
         prioridad to lista.count { it.prioridad == prioridad }
     } + ("Sin definir" to lista.count { it.prioridad.isBlank() })
 
-    val porResponsable = DatosFicticios.tecnicos().map { tecnico ->
+    val porResponsable = tecnicos.map { tecnico ->
         tecnico.nombre to lista.count { it.responsableCorreo == tecnico.correo }
     } + ("Sin asignar" to lista.count { it.responsableCorreo.isBlank() })
 
@@ -230,7 +241,19 @@ fun evidenciasDeSolicitud(evidencias: List<EvidenciaEntity>, solicitudId: Int): 
 }
 
 fun avisosPara(avisos: List<AvisoEntity>, usuario: Usuario): List<AvisoEntity> {
-    return avisos.filter { it.destinatario == usuario.correo || it.destinatario == usuario.perfil }
+    val esGestor = usuario.rol().esGestor()
+    return avisos.filter {
+        it.destinatario == usuario.correo || (esGestor && it.destinatario == Perfiles.GESTION)
+    }
+}
+
+// ===== Código QR =====
+// El QR de cada solicitud contiene solo su código (ej. "SOL-0003").
+// Devuelve el código en mayúsculas o null si el texto leído no es un código válido.
+fun extraerCodigoQr(texto: String?): String? {
+    if (texto == null) return null
+    val limpio = texto.trim().uppercase()
+    return if (Regex("SOL-\\d{4,}").matches(limpio)) limpio else null
 }
 
 fun formatearFecha(millis: Long): String {
@@ -255,7 +278,7 @@ private fun validarTexto(texto: String, campo: String, minimo: Int = 5): String?
     }
 }
 
-// Avisos simulados: al cliente (si el evento es visible), al responsable y a los administradores
+// Avisos simulados: al cliente (si el evento es visible), al responsable y a la gestión
 fun generarAvisos(
     solicitud: SolicitudEntity,
     accion: String,
@@ -275,8 +298,8 @@ fun generarAvisos(
     } else {
         emptyList()
     }
-    val alAdministrador = if (autor.perfil != Perfiles.ADMINISTRADOR) {
-        listOf(AvisoEntity(destinatario = Perfiles.ADMINISTRADOR, codigoSolicitud = solicitud.codigo, mensaje = mensaje, fecha = ahora))
+    val alAdministrador = if (!autor.rol().esGestor()) {
+        listOf(AvisoEntity(destinatario = Perfiles.GESTION, codigoSolicitud = solicitud.codigo, mensaje = mensaje, fecha = ahora))
     } else {
         emptyList()
     }
@@ -345,8 +368,14 @@ fun definirPrioridad(s: SolicitudEntity, u: Usuario, prioridad: String, ahora: L
     }
 }
 
-fun asignarResponsable(s: SolicitudEntity, u: Usuario, nombreTecnico: String, ahora: Long): Result<CambioSolicitud> {
-    val tecnico = DatosFicticios.tecnicos().find { it.nombre == nombreTecnico }
+fun asignarResponsable(
+    s: SolicitudEntity,
+    u: Usuario,
+    nombreTecnico: String,
+    tecnicos: List<Usuario>,
+    ahora: Long
+): Result<CambioSolicitud> {
+    val tecnico = tecnicos.find { it.nombre == nombreTecnico }
     val error = validarAccion(s, u, Acciones.ASIGNAR)
         ?: if (tecnico == null) "Selecciona un técnico válido"
         else if (s.prioridad.isBlank()) "Define la prioridad antes de asignar"
@@ -439,7 +468,8 @@ fun adjuntarEvidencia(
         tamanoKb = evidencia.tamanoKb,
         fecha = ahora,
         usuarioNombre = u.nombre,
-        descripcion = descripcion.trim()
+        descripcion = descripcion.trim(),
+        uri = evidencia.uri
     )
     return Result.success(construirCambio(s, s, u, "Evidencia adjuntada", descripcion, ahora, evidencia = archivo))
 }
@@ -499,72 +529,4 @@ fun cancelarSolicitud(s: SolicitudEntity, u: Usuario, motivo: String, ahora: Lon
     } else {
         Result.success(construirCambio(s, actualizada, u, "Solicitud cancelada", motivo, ahora))
     }
-}
-
-// ===================================================================
-//  Datos simulados de respaldo (se cargan solo si la base está vacía)
-// ===================================================================
-
-fun solicitudesDePrueba(ahora: Long): List<SolicitudEntity> {
-    val hora = 60L * 60L * 1000L
-    return listOf(
-        SolicitudEntity(
-            codigo = "SOL-0001",
-            clienteCorreo = "cliente1@demo.test",
-            clienteNombre = "Camila Cliente",
-            empresa = "Panadería Ficticia SpA",
-            titulo = "Formulario de contacto no envía",
-            descripcion = "El formulario de contacto del sitio muestra un error al presionar Enviar.",
-            categoria = "Incidente técnico",
-            servicio = "Sitio web corporativo",
-            sitioWeb = "https://panaderia.demo.test",
-            fechaCreacion = ahora - 72L * hora,   // atrasada
-            fechaActualizacion = ahora - 72L * hora
-        ),
-        SolicitudEntity(
-            codigo = "SOL-0002",
-            clienteCorreo = "cliente2@demo.test",
-            clienteNombre = "Diego Cliente",
-            empresa = "Ferretería Demo Ltda.",
-            titulo = "Crear casilla de correo nueva",
-            descripcion = "Necesitamos una casilla para el área de ventas con reenvío a gerencia.",
-            categoria = "Soporte de correo",
-            prioridad = Prioridades.MEDIA,
-            servicio = "Correo corporativo",
-            estado = Estados.PENDIENTE_INFO,
-            fechaCreacion = ahora - 5L * hora,
-            fechaActualizacion = ahora - 4L * hora
-        ),
-        SolicitudEntity(
-            codigo = "SOL-0003",
-            clienteCorreo = "cliente1@demo.test",
-            clienteNombre = "Camila Cliente",
-            empresa = "Panadería Ficticia SpA",
-            titulo = "Actualizar banner de temporada",
-            descripcion = "Cambiar el banner principal de la portada por la promoción de invierno.",
-            categoria = "Mantenimiento web",
-            prioridad = Prioridades.BAJA,
-            servicio = "Sitio web corporativo",
-            estado = Estados.RESUELTA,
-            responsableCorreo = "tecnico1@demo.test",
-            responsableNombre = "Tomás Técnico",
-            solucion = "Banner reemplazado y verificado en versión móvil y escritorio.",
-            fechaCreacion = ahora - 30L * hora,
-            fechaActualizacion = ahora - 2L * hora,
-            fechaResolucion = ahora - 2L * hora
-        )
-    )
-}
-
-fun eventoDatoPrueba(solicitud: SolicitudEntity): HistorialEntity {
-    return HistorialEntity(
-        solicitudId = solicitud.id,
-        estadoAnterior = "",
-        estadoNuevo = solicitud.estado,
-        accion = "Dato de prueba cargado",
-        comentario = "Registro ficticio para la demostración",
-        perfil = "Sistema",
-        usuarioNombre = "Sistema",
-        fecha = solicitud.fechaActualizacion
-    )
 }

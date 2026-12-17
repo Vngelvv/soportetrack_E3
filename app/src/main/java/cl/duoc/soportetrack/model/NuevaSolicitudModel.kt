@@ -8,9 +8,12 @@ data class NuevaSolicitudUiState(
     val servicio: String = "",
     val sitioWeb: String = "",
     val evidencia: EvidenciaFicticia? = null,
+    val servicios: List<ServicioCatalogo> = emptyList(),  // catálogo desde ms-catalogo
+    val catalogoDesdeServidor: Boolean = false,
     val borradorGuardado: Boolean = false,
     val enviando: Boolean = false,
     val mensaje: String? = null,
+    val mensajeError: String? = null,
     val solicitudCreada: SolicitudEntity? = null,
     val errores: NuevaSolicitudErrores = NuevaSolicitudErrores()
 )
@@ -24,6 +27,20 @@ data class NuevaSolicitudErrores(
     val sitioWeb: String? = null,
     val evidencia: String? = null
 )
+
+// ===== Catálogo =====
+// Si el microservicio de catálogo no responde se usa la lista local de respaldo
+fun catalogoDeRespaldo(): List<ServicioCatalogo> {
+    return Servicios.todos.mapIndexed { i, nombre -> ServicioCatalogo(id = i + 1, nombre = nombre) }
+}
+
+// ===== Evidencia tomada con la cámara o elegida de la galería =====
+fun evidenciaDesdeFoto(nombreArchivo: String, tamanoBytes: Long, uri: String): EvidenciaFicticia {
+    val extension = nombreArchivo.substringAfterLast('.', "jpg").lowercase()
+    val tipo = if (extension == "jpeg") "jpg" else extension
+    val kb = ((tamanoBytes + 1023) / 1024).toInt()
+    return EvidenciaFicticia(nombre = nombreArchivo, tipo = tipo, tamanoKb = kb, uri = uri)
+}
 
 // ===== Validaciones =====
 
@@ -96,21 +113,15 @@ fun formularioValido(errores: NuevaSolicitudErrores): Boolean {
 
 // ===== Creación de la solicitud =====
 
-// Identificador único correlativo: SOL-0001, SOL-0002, ...
-fun generarCodigo(ultimoId: Int?): String {
-    val siguiente = (ultimoId ?: 0) + 1
-    return "SOL-" + siguiente.toString().padStart(4, '0')
-}
-
-// La solicitud siempre comienza en estado "Recibida"
+// La solicitud siempre comienza en estado "Recibida".
+// El id y el código único (SOL-0001, SOL-0002...) los asigna ms-solicitudes al guardarla.
 fun crearSolicitud(
     estado: NuevaSolicitudUiState,
     cliente: Usuario,
-    codigo: String,
     ahora: Long
 ): SolicitudEntity {
     return SolicitudEntity(
-        codigo = codigo,
+        codigo = "",
         clienteCorreo = cliente.correo,
         clienteNombre = cliente.nombre,
         empresa = cliente.empresa,
@@ -154,12 +165,13 @@ fun registroCreacion(
             tamanoKb = evidencia.tamanoKb,
             fecha = ahora,
             usuarioNombre = cliente.nombre,
-            descripcion = "Adjunto al registrar la solicitud"
+            descripcion = "Adjunto al registrar la solicitud",
+            uri = evidencia.uri
         )
     }
 
     val aviso = AvisoEntity(
-        destinatario = Perfiles.ADMINISTRADOR,
+        destinatario = Perfiles.GESTION,
         codigoSolicitud = creada.codigo,
         mensaje = "Nueva solicitud recibida: ${creada.codigo} - ${creada.titulo}",
         fecha = ahora

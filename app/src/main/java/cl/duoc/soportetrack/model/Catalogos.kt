@@ -4,10 +4,17 @@ package cl.duoc.soportetrack.model
 // Se usan objetos con listas de texto (patrón object de las guías) para guardarlos
 // directamente como columnas String en Room.
 
+// 4 perfiles con privilegios diferenciados (ver Roles.kt)
 object Perfiles {
     val CLIENTE = "Cliente"
-    val ADMINISTRADOR = "Administrador"
     val TECNICO = "Técnico"
+    val COORDINADOR = "Coordinador"
+    val ADMINISTRADOR = "Administrador"
+
+    // Destinatario de avisos dirigidos a coordinadores y administradores
+    val GESTION = "Gestión"
+
+    val todos = listOf(CLIENTE, TECNICO, COORDINADOR, ADMINISTRADOR)
 }
 
 object Estados {
@@ -64,25 +71,29 @@ object Prioridades {
     }
 }
 
+// Respaldo local del catálogo: se usa solo si el microservicio de catálogo no responde
 object Servicios {
     val todos = listOf(
-        "Sitio web corporativo",
+        "Mantenimiento web",
+        "Soporte de correo",
+        "Hosting",
+        "Desarrollo web",
         "Tienda en línea",
-        "Hosting y dominio",
-        "Correo corporativo",
-        "Campañas de marketing digital"
+        "Marketing digital"
     )
 }
 
 // Valor que representa "sin filtro" en las pantallas de listado
 val TODOS = "Todos"
 
-// ===== Evidencias ficticias =====
-// El caso pide "adjuntar una evidencia ficticia" y limitar formato y tamaño.
+// ===== Evidencias =====
+// Puede ser un archivo ficticio de la lista o una foto real (cámara / galería).
+// uri = ruta de la foto guardada en el teléfono ("" para los archivos ficticios).
 data class EvidenciaFicticia(
     val nombre: String,
     val tipo: String,
-    val tamanoKb: Int
+    val tamanoKb: Int,
+    val uri: String = ""
 )
 
 object EvidenciasFicticias {

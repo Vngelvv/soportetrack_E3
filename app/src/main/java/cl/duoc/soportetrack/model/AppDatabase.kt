@@ -13,7 +13,8 @@ import androidx.room.RoomDatabase
         EvidenciaEntity::class,
         AvisoEntity::class
     ],
-    version = 1
+    version = 2,
+    exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -30,7 +31,11 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "solicitudes_database"
-                ).build()
+                )
+                    // Versión 2 cambió las tablas: se recrea la base local (los datos oficiales
+                    // están en el microservicio y se vuelven a descargar al sincronizar)
+                    .fallbackToDestructiveMigration(true)
+                    .build()
                 INSTANCE = instance
                 instance
             }

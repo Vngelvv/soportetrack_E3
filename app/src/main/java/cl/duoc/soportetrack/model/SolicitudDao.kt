@@ -2,6 +2,7 @@ package cl.duoc.soportetrack.model
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -10,9 +11,13 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface SolicitudDao {
 
-    // ----- Solicitudes -----
-    @Insert
-    suspend fun insertarSolicitud(solicitud: SolicitudEntity): Long
+    // ----- Solicitudes (copia local de ms-solicitudes) -----
+    // REPLACE: si ya existe una solicitud con ese id, se reemplaza por la versión nueva
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertarSolicitud(solicitud: SolicitudEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertarSolicitudes(solicitudes: List<SolicitudEntity>)
 
     @Update
     suspend fun actualizarSolicitud(solicitud: SolicitudEntity)
@@ -20,8 +25,12 @@ interface SolicitudDao {
     @Query("SELECT * FROM solicitudes ORDER BY fechaActualizacion DESC")
     fun obtenerSolicitudes(): Flow<List<SolicitudEntity>>
 
-    @Query("SELECT MAX(id) FROM solicitudes")
-    suspend fun obtenerUltimoId(): Int?
+    @Query("DELETE FROM solicitudes WHERE id = :id")
+    suspend fun eliminarSolicitud(id: Int)
+
+    // Borra las que ya no existen en el servidor
+    @Query("DELETE FROM solicitudes WHERE id NOT IN (:ids)")
+    suspend fun eliminarExcepto(ids: List<Int>)
 
     @Query("SELECT COUNT(*) FROM solicitudes")
     suspend fun contarSolicitudes(): Int

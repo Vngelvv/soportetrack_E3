@@ -7,6 +7,7 @@ data class LoginUiState(
     val correo: String = "",
     val clave: String = "",
     val autenticando: Boolean = false,
+    val mostrarClave: Boolean = false,
     val mensajeError: String? = null,
     val errores: LoginErrores = LoginErrores()
 )
@@ -26,13 +27,7 @@ sealed class ResultadoLogin {
 
 // ===== Validaciones del formulario =====
 fun validarLogin(estado: LoginUiState): LoginErrores {
-    val errorCorreo = if (estado.correo.isBlank()) {
-        "Ingresa tu correo"
-    } else if (!estado.correo.contains("@") || !estado.correo.contains(".")) {
-        "El correo no tiene un formato válido"
-    } else {
-        null
-    }
+    val errorCorreo = validarCorreo(estado.correo)
 
     val errorClave = if (estado.clave.isBlank()) {
         "Ingresa tu contraseña"
@@ -49,7 +44,8 @@ fun loginValido(errores: LoginErrores): Boolean {
     return errores.correo == null && errores.clave == null
 }
 
-// ===== Función asíncrona de autenticación con cuentas ficticias =====
+// ===== Respaldo sin conexión: cuentas ficticias locales =====
+// Se usa SOLO cuando ms-usuarios no responde (SinConexionException)
 suspend fun autenticarUsuario(correo: String, clave: String): ResultadoLogin {
     delay(1000L)
 

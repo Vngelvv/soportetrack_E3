@@ -2,7 +2,9 @@ package cl.duoc.soportetrack.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cl.duoc.soportetrack.model.Acciones
 import cl.duoc.soportetrack.model.CambioSolicitud
+import cl.duoc.soportetrack.model.EvidenciaFicticia
 import cl.duoc.soportetrack.model.EvidenciasFicticias
 import cl.duoc.soportetrack.model.FiltrosSolicitud
 import cl.duoc.soportetrack.model.SolicitudEntity
@@ -20,6 +22,7 @@ import cl.duoc.soportetrack.model.clasificar
 import cl.duoc.soportetrack.model.confirmarResolucion
 import cl.duoc.soportetrack.model.definirPrioridad
 import cl.duoc.soportetrack.model.esAtrasada
+import cl.duoc.soportetrack.model.extraerCodigoQr
 import cl.duoc.soportetrack.model.evidenciasDeSolicitud
 import cl.duoc.soportetrack.model.filtrarSolicitudes
 import cl.duoc.soportetrack.model.historialDeSolicitud
@@ -31,7 +34,9 @@ import cl.duoc.soportetrack.model.solicitarInformacion
 import cl.duoc.soportetrack.model.solicitarReapertura
 import cl.duoc.soportetrack.model.solicitudesPermitidas
 import cl.duoc.soportetrack.model.tomarEnRevision
+import cl.duoc.soportetrack.model.validarAccion
 import cl.duoc.soportetrack.repository.SolicitudRepository
+import cl.duoc.soportetrack.repository.UsuarioRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -39,14 +44,15 @@ import kotlinx.coroutines.launch
 
 // Gestiona el estado de lista, detalle, avisos y resumen.
 // Las reglas (permisos, transiciones, filtros, atrasos) se piden al model; los datos, al repositorio.
-class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewModel() {
+class SolicitudesViewModel(
+    private val repository: SolicitudRepository,
+    private val usuarioRepository: UsuarioRepository
+) : ViewModel() {
 
     private val _estado = MutableStateFlow(SolicitudesUiState())
     val estado: StateFlow<SolicitudesUiState> = _estado
 
     init {
-        viewModelScope.launch { repository.cargarDatosDePrueba(System.currentTimeMillis()) }
-
         // Observa los datos guardados y vuelve a preparar lo que muestra la pantalla
         viewModelScope.launch {
             repository.obtenerSolicitudes().collect { lista ->
@@ -92,7 +98,7 @@ class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewMo
                 actual.copy(
                     visibles = filtrarSolicitudes(permitidas, actual.filtros, ahora),
                     idsAtrasadas = permitidas.filter { esAtrasada(it, ahora) }.map { it.id },
-                    resumen = calcularResumen(permitidas, ahora),
+                    resumen = calcularResumen(permitidas, ahora, actual.tecnicos),
                     avisosUsuario = avisosPara(actual.avisos, usuario),
                     seleccionada = seleccionada,
                     historialSeleccionada = historialDeSolicitud(actual.historial, actual.seleccionadaId, usuario),
@@ -103,12 +109,52 @@ class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewMo
         }
     }
 
+    // ----- Sincronización con los microservicios -----
+
+    // Descarga las solicitudes de ms-solicitudes y las copia en Room.
+    // Si el servidor no responde, la pantalla sigue mostrando la copia local con un aviso.
+    fun sincronizar() {
+        viewModelScope.launch {
+            _estado.update { it.copy(sincronizando = true) }
+            val resultado = repository.sincronizar()
+
+            resultado.onSuccess {
+                _estado.update { it.copy(sincronizando = false, avisoConexion = null) }
+            }
+            resultado.onFailure { error ->
+                _estado.update {
+                    it.copy(sincronizando = false, avisoConexion = "Mostrando datos guardados en el teléfono. ${error.message}")
+                }
+            }
+        }
+    }
+
+    // Técnicos disponibles para asignar (ms-usuarios). Si falla se mantienen los de respaldo.
+    fun cargarTecnicos() {
+        viewModelScope.launch {
+            usuarioRepository.tecnicos().onSuccess { lista ->
+                if (lista.isNotEmpty()) {
+                    _estado.update { it.copy(tecnicos = lista.filter { t -> t.activo }) }
+                    recalcular()
+                }
+            }
+        }
+    }
+
     // ----- Sesión -----
 
     fun establecerUsuario(usuario: Usuario) {
         _estado.update {
             it.copy(usuario = usuario, filtros = FiltrosSolicitud(), seleccionadaId = 0, mensaje = null)
         }
+        recalcular()
+        sincronizar()
+        cargarTecnicos()
+    }
+
+    // Tras modificar el perfil se actualizan los datos de la sesión sin volver a sincronizar
+    fun actualizarUsuarioSesion(usuario: Usuario) {
+        _estado.update { it.copy(usuario = usuario) }
         recalcular()
     }
 
@@ -181,7 +227,9 @@ class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewMo
 
     fun onDefinirPrioridad(prioridad: String) = conSeleccion { s, u -> ejecutar(definirPrioridad(s, u, prioridad, ahora()), "Prioridad actualizada") }
 
-    fun onAsignar(nombreTecnico: String) = conSeleccion { s, u -> ejecutar(asignarResponsable(s, u, nombreTecnico, ahora()), "Responsable asignado") }
+    fun onAsignar(nombreTecnico: String) = conSeleccion { s, u ->
+        ejecutar(asignarResponsable(s, u, nombreTecnico, _estado.value.tecnicos, ahora()), "Responsable asignado")
+    }
 
     fun onSolicitarInformacion() = conSeleccion { s, u -> ejecutar(solicitarInformacion(s, u, _estado.value.comentario, ahora()), "Se solicitó información al cliente") }
 
@@ -195,6 +243,53 @@ class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewMo
 
     fun onAdjuntarEvidencia(nombre: String) = conSeleccion { s, u ->
         ejecutar(adjuntarEvidencia(s, u, EvidenciasFicticias.buscar(nombre), _estado.value.comentario, ahora()), "Evidencia adjuntada")
+    }
+
+    // Foto real (cámara o galería) como evidencia de una solicitud existente
+    fun onAdjuntarFoto(evidencia: EvidenciaFicticia) = conSeleccion { s, u ->
+        ejecutar(adjuntarEvidencia(s, u, evidencia, _estado.value.comentario, ahora()), "Foto adjuntada como evidencia")
+    }
+
+    fun onErrorRecurso(texto: String) {
+        _estado.update { it.copy(mensaje = texto, mensajeEsError = true) }
+    }
+
+    // DELETE en ms-solicitudes (solo Administrador y solicitudes cerradas o canceladas)
+    fun onEliminar(onEliminada: () -> Unit) = conSeleccion { s, u ->
+        val error = validarAccion(s, u, Acciones.ELIMINAR)
+        if (error != null) {
+            _estado.update { it.copy(mensaje = error, mensajeEsError = true) }
+        } else {
+            viewModelScope.launch {
+                val resultado = repository.eliminarSolicitud(s.id)
+                resultado.onSuccess {
+                    _estado.update { it.copy(seleccionadaId = 0, mensaje = "Solicitud ${s.codigo} eliminada", mensajeEsError = false) }
+                    recalcular()
+                    onEliminada()
+                }
+                resultado.onFailure { e ->
+                    _estado.update { it.copy(mensaje = e.message, mensajeEsError = true) }
+                }
+            }
+        }
+    }
+
+    // ----- Código QR -----
+    // Recibe el texto leído por la cámara. Devuelve true si se abrió una solicitud.
+    fun abrirPorCodigoQr(texto: String?): Boolean {
+        val codigo = extraerCodigoQr(texto)
+        if (codigo == null) {
+            _estado.update { it.copy(mensaje = "El QR no corresponde a una solicitud de SoporteTrack", mensajeEsError = true) }
+            return false
+        }
+        val usuario = _estado.value.usuario ?: return false
+        val encontrada = solicitudesPermitidas(_estado.value.todas, usuario).find { it.codigo == codigo }
+        if (encontrada == null) {
+            _estado.update { it.copy(mensaje = "La solicitud $codigo no existe o no tienes acceso", mensajeEsError = true) }
+            return false
+        }
+        seleccionar(encontrada.id)
+        return true
     }
 
     fun onRegistrarSolucion() = conSeleccion { s, u -> ejecutar(registrarSolucion(s, u, _estado.value.comentario, ahora()), "Solución registrada. Se espera la confirmación del cliente") }
@@ -219,15 +314,22 @@ class SolicitudesViewModel(private val repository: SolicitudRepository) : ViewMo
         }
     }
 
+    // 1) El model valida la acción (Result). 2) Si es válida, el repositorio la envía al
+    // microservicio (PUT) y la guarda en Room. Cualquier error se muestra en pantalla.
     private fun ejecutar(resultado: Result<CambioSolicitud>, mensajeExito: String) {
         resultado.onSuccess { cambio ->
             viewModelScope.launch {
-                repository.guardarCambio(cambio)
-                _estado.update { it.copy(comentario = "", panelAbierto = "", mensaje = mensajeExito) }
+                val guardado = repository.guardarCambio(cambio)
+                guardado.onSuccess {
+                    _estado.update { it.copy(comentario = "", panelAbierto = "", mensaje = mensajeExito, mensajeEsError = false) }
+                }
+                guardado.onFailure { error ->
+                    _estado.update { it.copy(mensaje = "No se guardó el cambio: ${error.message}", mensajeEsError = true) }
+                }
             }
         }
         resultado.onFailure { error ->
-            _estado.update { it.copy(mensaje = error.message) }
+            _estado.update { it.copy(mensaje = error.message, mensajeEsError = true) }
         }
     }
 }
