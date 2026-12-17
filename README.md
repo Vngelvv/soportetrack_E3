@@ -1,67 +1,133 @@
-# 1. SoporteTrack — Gestión móvil y seguimiento de solicitudes
+# SoporteTrack — Gestión móvil y seguimiento de solicitudes
 
-Aplicación Android (Kotlin + Jetpack Compose + Material 3) para el caso *"Gestión móvil y seguimiento de solicitudes de clientes"* de **DSY1105 – Desarrollo de Aplicaciones Móviles** (Duoc UC, sede Puente Alto).
+Aplicación Android (Kotlin + Jetpack Compose + Material 3, arquitectura MVVM) conectada a **3 microservicios propios en Spring Boot** y a **1 API externa pública**, para el caso *"Gestión móvil y seguimiento de solicitudes de clientes"* de **DSY1105 – Desarrollo de Aplicaciones Móviles** (Duoc UC).
 
 > Todos los datos son **ficticios**. La app no lee conversaciones, no usa cuentas reales de WhatsApp ni credenciales productivas.
 
-## 2. Integrantes
+## 1. Integrantes
 
 | Integrante | Rol en el equipo |
 |---|---|
-| Valentina Acuña | Datos, arquitectura, módulo administrador, avisos |
-| Angela Vásquez | Formularios, módulo cliente y técnico, WhatsApp |
+| Valentina Acuña | Datos, arquitectura, módulo coordinador/administrador, avisos, microservicios |
+| Angela Vásquez | Formularios, módulo cliente y técnico, recursos nativos, WhatsApp |
 
-## 3. Funcionalidades
+Evidencia de trabajo colaborativo: historial de commits del repositorio (`git shortlog -sn`) y tablero de Trello: _(agregar enlace)_.
 
-- Inicio de sesión con cuentas ficticias y control de acceso por perfil (Cliente, Administrador, Técnico).
-- **Cliente:** crea solicitudes (título, descripción, categoría, servicio, sitio web, evidencia ficticia), guarda borrador, obtiene código único `SOL-XXXX`, comparte un mensaje estructurado por WhatsApp, consulta estado, última actualización e historial, responde solicitudes de información, confirma la resolución o pide reapertura.
-- **Administrador:** ve todas las solicitudes, toma en revisión, clasifica, define prioridad, asigna o reasigna técnicos, solicita información, comenta (visible o interno), cierra o cancela, filtra por estado, prioridad, cliente, responsable y atrasadas, y consulta el resumen general.
-- **Técnico:** ve solo sus solicitudes asignadas, inicia el trabajo, registra avances, adjunta evidencia, solicita información y registra la solución.
-- Historial con fecha, usuario y perfil de cada cambio; avisos simulados por usuario; persistencia local con Room.
+## 2. Funcionalidades
 
-### Arquitectura MVVM
+**Cuenta (ms-usuarios):** inicio de sesión, registro de usuarios, recuperación de contraseña en 2 pasos (código simulado) y modificación de perfil.
 
-```
-app/src/main/java/cl/duoc/soportetrack/
-├── model/        data class de estado, catálogos, Room (Entity, DAO, Database) y TODAS las validaciones y reglas
-├── repository/   SolicitudRepository: único acceso a los datos (DAO de Room)
-├── viewmodel/    LoginViewModel, NuevaSolicitudViewModel, SolicitudesViewModel (StateFlow + eventos)
-├── view/         Pantallas Compose, navegación (NavHost) y tema
-└── MainActivity.kt
-```
+**4 perfiles con privilegios diferenciados** (clases con herencia y polimorfismo en `model/Roles.kt`):
 
-Los ViewModel reciben el `SolicitudRepository` por constructor, así en las pruebas se reemplaza por un mock de MockK.
-
-## 4. Endpoints utilizados
-
-No aplica en esta versión: la app funciona con persistencia local (Room).
-
-## 5. Pasos para ejecutar
-
-1. Abrir la carpeta `soportetrack-master` (la que contiene `settings.gradle.kts`) en Android Studio.
-2. En *Settings → Build Tools → Gradle* dejar **Gradle JVM 21** y sincronizar Gradle.
-3. Ejecutar la configuración `app` en un emulador o dispositivo con Android 7.0 (API 24) o superior.
-
-Cuentas de prueba (contraseña `demo123`): `cliente1@demo.test`, `cliente2@demo.test`, `admin@demo.test`, `tecnico1@demo.test`, `tecnico2@demo.test`.
-
-### Pruebas unitarias
-
-Kotest + JUnit 5 + MockK, en `app/src/test/java/cl/duoc/soportetrack/`:
-
-| Archivo | Qué prueba |
+| Perfil | Qué puede hacer |
 |---|---|
-| `LoginViewModelTest` | Validación del login, autenticación correcta e incorrecta, cierre de sesión |
-| `NuevaSolicitudViewModelTest` | Validación del formulario, evidencias, borrador, envío al repositorio y mensaje WhatsApp |
-| `SolicitudesViewModelTest` | Visibilidad por perfil, filtros, resumen, avisos, historial interno y acciones permitidas o rechazadas |
-| `SolicitudRepositoryTest` | Registro de solicitudes, guardado de cambios, datos de prueba y consultas al DAO |
-| `ModelTest` | Reglas de negocio, transiciones de estado y flujo completo hasta el cierre |
+| Cliente | Crea solicitudes (con foto de cámara o galería), comparte por WhatsApp, responde solicitudes de información, confirma la resolución o pide reapertura. Ve solo sus solicitudes. |
+| Técnico | Ve solo las solicitudes asignadas, inicia el trabajo, registra avances, adjunta fotos y registra la solución. |
+| Coordinador | Ve todas: toma en revisión, clasifica, prioriza, asigna técnicos, solicita información, comenta (visible o interno), cierra o cancela y consulta el resumen. |
+| Administrador | Todo lo del coordinador (hereda de `RolCoordinador`) + **gestión de usuarios (CRUD)** y eliminación de solicitudes cerradas o canceladas. |
 
-Ejecutar todas: `./gradlew test` (Windows: `gradlew test`).
-Cobertura: clic derecho en la carpeta `test` → **Run 'Tests in…' with Coverage**.
+**Otras funciones:** código único `SOL-XXXX` asignado por el microservicio, código QR por solicitud (se puede escanear para abrirla), historial con fecha/usuario/perfil, avisos simulados, filtros (estado, prioridad, cliente, responsable, atrasadas), catálogo de servicios desde microservicio y próximos feriados de Chile desde una API pública.
 
-## 6. APK firmado y llave (.jks)
+**Recursos nativos:** cámara (foto de evidencia, con permiso `CAMERA` en tiempo de ejecución), galería (selector de fotos del sistema) y cámara como lector QR (ZXing).
 
-![APK firmado y llave](docs/apk-firmado.png)
+**Animaciones:** transiciones entre pantallas (`NavHost` con slide + fade), errores por campo con `AnimatedVisibility`, botones con indicador de carga (`AnimatedContent`), color del estado con `animateColorAsState`, logo con `animateFloatAsState` (rebote), lista con `animateItem` / `animateContentSize`.
 
-- APK: `app/release/app-release.apk`
-- Llave: `soportetrack.jks` (alias `soportetrack`)
+## 3. Arquitectura
+
+```
+soportetrack/
+├── app/                                  App Android (MVVM)
+│   └── src/main/java/cl/duoc/soportetrack/
+│       ├── model/        UiState, validaciones, reglas de negocio, Roles (POO), DTO, Room (Entity, DAO, Database)
+│       ├── remote/       RetrofitInstance, interfaces ApiService, llamarApi (manejo de excepciones)
+│       ├── repository/   SolicitudRepository (Room + API), UsuarioRepository, CatalogoRepository, FeriadoRepository
+│       ├── viewmodel/    Login, Registro, RecuperarClave, Perfil, Usuarios, NuevaSolicitud, Solicitudes, Feriados (StateFlow)
+│       ├── view/         Pantallas Compose, componentes, recursos nativos, navegación y tema
+│       └── MainActivity.kt
+└── backend/                              Microservicios Spring Boot (Java 21)
+    ├── ms-usuarios     :8081   model · repository · service · controller · exception · config
+    ├── ms-solicitudes  :8082
+    └── ms-catalogo     :8083
+```
+
+- **View** solo dibuja y envía eventos. **ViewModel** guarda el estado (`StateFlow`) y llama al repositorio. **Model** contiene las validaciones y reglas (sin Android), por eso se prueban con pruebas unitarias. **Repository** decide de dónde vienen los datos.
+- **Almacenamiento externo (microservicios):** usuarios, solicitudes y catálogo. Es la información oficial, compartida entre todos los dispositivos.
+- **Almacenamiento local (Room):** copia de las solicitudes para trabajar sin conexión, más el historial, las evidencias (fotos guardadas en `filesDir/evidencias`) y los avisos del teléfono.
+- **Manejo de excepciones:** `remote/LlamadaApi.kt` usa `try-catch` específicos (`IOException` → sin conexión, `HttpException` → mensaje del servidor) y devuelve `Result`. Las excepciones propias (`SoporteTrackException`, `SinConexionException`, `ErrorServidorException`) se muestran en la interfaz.
+
+## 4. Endpoints
+
+### Propios (microservicios Spring Boot)
+
+| Microservicio | Método | Ruta | Uso en la app |
+|---|---|---|---|
+| ms-usuarios (8081) | POST | `/api/usuarios/login` | Inicio de sesión |
+| | GET | `/api/usuarios` · `/api/usuarios?perfil=Técnico` | Gestión de usuarios · técnicos para asignar |
+| | GET | `/api/usuarios/{id}` | — |
+| | POST | `/api/usuarios` | Registro / crear usuario (administrador) |
+| | PUT | `/api/usuarios/{id}` | Modificar perfil / editar usuario |
+| | DELETE | `/api/usuarios/{id}` | Eliminar usuario (administrador) |
+| | POST | `/api/usuarios/recuperar` | Recuperación paso 1 (genera código) |
+| | POST | `/api/usuarios/restablecer` | Recuperación paso 2 (nueva contraseña) |
+| ms-solicitudes (8082) | GET | `/api/solicitudes` | Sincronizar lista |
+| | GET | `/api/solicitudes/{id}` · `/api/solicitudes/codigo/{codigo}` | Consulta |
+| | POST | `/api/solicitudes` | Nueva solicitud (asigna id y código) |
+| | PUT | `/api/solicitudes/{id}` | Cambios de estado, prioridad, responsable, solución… |
+| | DELETE | `/api/solicitudes/{id}` | Eliminar (solo cerradas o canceladas) |
+| ms-catalogo (8083) | GET / POST / PUT / DELETE | `/api/servicios` · `/api/servicios/{id}` | Catálogo de servicios en "Nueva solicitud" |
+
+Los errores responden JSON `{"mensaje": "..."}` con código 400, 401, 404 o 409.
+
+### Externo
+
+| API | Método | Ruta | Uso |
+|---|---|---|---|
+| [Nager.Date](https://date.nager.at) (pública, sin clave) | GET | `https://date.nager.at/api/v3/NextPublicHolidays/CL` | Próximos feriados de Chile: tarjeta en la pantalla de inicio y pantalla "Feriados" (días sin atención técnica) |
+
+## 5. Cómo ejecutar
+
+### 5.1 Microservicios (primero)
+
+Requisitos: JDK 21. Cada microservicio es un proyecto Maven independiente.
+
+1. Abrir `backend/ms-usuarios`, `backend/ms-solicitudes` y `backend/ms-catalogo` en IntelliJ IDEA (o VS Code con Spring Boot Extension Pack).
+2. Ejecutar la clase `Ms…Application` de cada uno (o `mvn spring-boot:run` dentro de cada carpeta).
+3. Probar en el navegador: `http://localhost:8081/api/usuarios`, `http://localhost:8082/api/solicitudes`, `http://localhost:8083/api/servicios`.
+
+La base de datos es **H2 en archivo** (`./data/`), no requiere instalar nada y conserva los datos. Consola: `http://localhost:808X/h2-console` (JDBC URL `jdbc:h2:file:./data/<nombre>_db`, usuario `sa`). Para usar MySQL (Laragon/XAMPP) basta con cambiar el bloque comentado en `application.properties`. Al iniciar por primera vez se cargan usuarios, solicitudes y servicios de prueba.
+
+### 5.2 App Android
+
+1. Abrir la carpeta raíz (la que contiene `settings.gradle.kts`) en Android Studio; *Settings → Build Tools → Gradle* → **Gradle JVM 21**; sincronizar.
+2. Ejecutar `app` en un emulador (API 24 o superior). El emulador llega al PC con la IP `10.0.2.2`.
+3. **Celular físico:** cambiar `IP_SERVIDOR` en `remote/RetrofitInstance.kt` por la IP del PC (misma red Wi-Fi).
+
+Cuentas de prueba (contraseña `demo123`): `cliente1@demo.test`, `cliente2@demo.test`, `tecnico1@demo.test`, `tecnico2@demo.test`, `coordinador@demo.test`, `admin@demo.test`.
+Si los microservicios están apagados, el login usa estas mismas cuentas como respaldo local y la lista muestra la copia guardada en Room.
+
+**Probar el lector QR en el emulador:** abrir el detalle de una solicitud en otro dispositivo o en pantalla del PC y apuntar la cámara, o en *Extended controls → Camera → Virtual scene* cargar una imagen del QR.
+
+## 6. Pruebas unitarias
+
+Kotest + JUnit 5 + MockK (se simulan DAO, API Retrofit y repositorios: no se usa red ni base de datos reales).
+
+```
+app/src/test/java/cl/duoc/soportetrack/
+├── model/        ModelTest (reglas, roles/polimorfismo, QR, DTO), CuentaModelTest (validaciones de cuenta)
+├── viewmodel/    LoginViewModelTest, NuevaSolicitudViewModelTest, SolicitudesViewModelTest, CuentaViewModelsTest
+└── repository/   SolicitudRepositoryTest (Room + API, errores HTTP y sin conexión), UsuarioRepositoryTest
+app/src/androidTest/java/cl/duoc/soportetrack/
+└── FormulariosUiTest  Pruebas de interfaz con Compose (errores por campo en login y registro)
+backend/ms-solicitudes/src/test/…  SolicitudServiceTest (JUnit 5 + Mockito)
+```
+
+- Todas las pruebas de lógica: `./gradlew test` (Windows: `gradlew test`), o clic derecho en la carpeta `test` → **Run 'Tests in…'**.
+- Cobertura: clic derecho en `test` → **Run 'Tests in…' with Coverage** (paquetes `model`, `viewmodel` y `repository`).
+- Pruebas de interfaz (con emulador encendido): clic derecho en `androidTest` → **Run**.
+
+## 7. APK firmado
+
+- Llave: `soportetrack.jks` (raíz del proyecto, alias `soportetrack`).
+- Configuración: bloque `signingConfigs` en `app/build.gradle.kts` (el `buildType release` usa esa firma).
+- Generar: *Build → Generate Signed App Bundle / APK → APK* → elegir `soportetrack.jks` → variante `release`.
+- Resultado: `app/release/app-release.apk`.
