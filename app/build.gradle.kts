@@ -13,9 +13,9 @@ android {
     defaultConfig {
         applicationId = "cl.duoc.soportetrack"
         minSdk = 24
-        targetSdk = 37
-        versionCode = 3
-        versionName = "0.3"
+        targetSdk = 36
+        versionCode = 4
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -74,6 +74,20 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    // Íconos de Material (Email, Lock, CameraAlt, QrCodeScanner...)
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+
+    // Consumo de APIs REST: microservicios propios + API externa (Retrofit + Gson)
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+
+    // Recursos nativos: mostrar fotos (Coil) y leer/generar códigos QR (ZXing)
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Leer la orientación de la foto (EXIF) para mostrarla derecha
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // ----- Pruebas unitarias (guía "Códigos para pruebas unitarias") -----
     // Kotest
