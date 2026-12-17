@@ -1,4 +1,4 @@
-package cl.duoc.soportetrack
+package cl.duoc.soportetrack.viewmodel
 
 import cl.duoc.soportetrack.model.Acciones
 import cl.duoc.soportetrack.model.AvisoEntity
@@ -9,12 +9,14 @@ import cl.duoc.soportetrack.model.Perfiles
 import cl.duoc.soportetrack.model.Prioridades
 import cl.duoc.soportetrack.model.SolicitudEntity
 import cl.duoc.soportetrack.model.Usuario
+import cl.duoc.soportetrack.model.SinConexionException
 import cl.duoc.soportetrack.repository.SolicitudRepository
-import cl.duoc.soportetrack.viewmodel.SolicitudesViewModel
+import cl.duoc.soportetrack.repository.UsuarioRepository
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -36,6 +38,7 @@ class SolicitudesViewModelTest : StringSpec({
     val cliente1 = DatosFicticios.usuarios.first { it.correo == "cliente1@demo.test" }
     val cliente2 = DatosFicticios.usuarios.first { it.correo == "cliente2@demo.test" }
     val admin = DatosFicticios.usuarios.first { it.perfil == Perfiles.ADMINISTRADOR }
+    val coordinador = DatosFicticios.usuarios.first { it.perfil == Perfiles.COORDINADOR }
     val tecnico = DatosFicticios.usuarios.first { it.correo == "tecnico1@demo.test" }
     val ahora = System.currentTimeMillis()
 
@@ -81,7 +84,7 @@ class SolicitudesViewModelTest : StringSpec({
     )
 
     val fakeAvisos = listOf(
-        AvisoEntity(destinatario = Perfiles.ADMINISTRADOR, codigoSolicitud = "SOL-0001", mensaje = "Nueva solicitud recibida", fecha = ahora),
+        AvisoEntity(destinatario = Perfiles.GESTION, codigoSolicitud = "SOL-0001", mensaje = "Nueva solicitud recibida", fecha = ahora),
         AvisoEntity(destinatario = cliente1.correo, codigoSolicitud = "SOL-0003", mensaje = "Solicitud resuelta", fecha = ahora)
     )
 
@@ -91,25 +94,66 @@ class SolicitudesViewModelTest : StringSpec({
         every { fakeRepository.obtenerHistorial() } returns flowOf(fakeHistorial)
         every { fakeRepository.obtenerEvidencias() } returns flowOf(emptyList())
         every { fakeRepository.obtenerAvisos() } returns flowOf(fakeAvisos)
+        // Respuestas simuladas del microservicio
+        coEvery { fakeRepository.sincronizar() } returns Result.success(3)
+        coEvery { fakeRepository.guardarCambio(any()) } returns Result.success(Unit)
+        coEvery { fakeRepository.eliminarSolicitud(any()) } returns Result.success(Unit)
         return fakeRepository
     }
 
+    fun usuariosFalso(): UsuarioRepository {
+        val fake = mockk<UsuarioRepository>()
+        coEvery { fake.tecnicos() } returns Result.success(DatosFicticios.tecnicos())
+        return fake
+    }
+
+    fun crearViewModel(repository: SolicitudRepository = crearRepositorioFalso()) =
+        SolicitudesViewModel(repository, usuariosFalso())
+
     // ----- Carga inicial y visibilidad por perfil -----
 
-    "al iniciar carga los datos de prueba y observa el repositorio" {
+    "al iniciar sesión sincroniza con el microservicio y observa Room" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
 
-            coVerify { fakeRepository.cargarDatosDePrueba(any()) }
+            viewModel.establecerUsuario(admin)
+            advanceUntilIdle()
+
+            coVerify { fakeRepository.sincronizar() }
             viewModel.estado.value.todas.size shouldBe 3
+            viewModel.estado.value.avisoConexion shouldBe null
+        }
+    }
+
+    "si el microservicio no responde se avisa y se muestran los datos locales" {
+        runTest(dispatcher) {
+            val fakeRepository = crearRepositorioFalso()
+            coEvery { fakeRepository.sincronizar() } returns Result.failure(SinConexionException())
+            val viewModel = crearViewModel(fakeRepository)
+            advanceUntilIdle()
+
+            viewModel.establecerUsuario(admin)
+            advanceUntilIdle()
+
+            (viewModel.estado.value.avisoConexion != null) shouldBe true
+            viewModel.estado.value.visibles.size shouldBe 3
+        }
+    }
+
+    "el coordinador ve todas las solicitudes" {
+        runTest(dispatcher) {
+            val viewModel = crearViewModel()
+            advanceUntilIdle()
+            viewModel.establecerUsuario(coordinador)
+            viewModel.estado.value.visibles.size shouldBe 3
         }
     }
 
     "el cliente solo ve sus propias solicitudes" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.establecerUsuario(cliente1)
@@ -120,7 +164,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "el técnico solo ve las solicitudes asignadas a él" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.establecerUsuario(tecnico)
@@ -133,7 +177,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "el administrador ve todas y puede buscar y filtrar" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
             viewModel.establecerUsuario(admin)
 
@@ -166,7 +210,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "mostrar filtros y abrir paneles alternan su valor" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.onMostrarFiltros()
@@ -182,7 +226,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "el resumen coincide con los registros" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
             viewModel.establecerUsuario(admin)
 
@@ -195,7 +239,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "cada usuario ve solo sus avisos" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.establecerUsuario(admin)
@@ -208,7 +252,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "el cliente no ve los comentarios internos del historial" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.establecerUsuario(cliente1)
@@ -225,7 +269,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "las acciones disponibles dependen del perfil" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
 
             viewModel.establecerUsuario(admin)
@@ -241,7 +285,7 @@ class SolicitudesViewModelTest : StringSpec({
     "el administrador toma en revisión y el cambio se guarda con su usuario" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
             viewModel.establecerUsuario(admin)
             viewModel.seleccionar(1)
@@ -261,7 +305,7 @@ class SolicitudesViewModelTest : StringSpec({
     "una acción no permitida muestra el error y no guarda nada" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
             viewModel.establecerUsuario(cliente1)
             viewModel.seleccionar(1)
@@ -277,7 +321,7 @@ class SolicitudesViewModelTest : StringSpec({
     "un comentario vacío no se guarda" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
             viewModel.establecerUsuario(admin)
             viewModel.seleccionar(1)
@@ -293,7 +337,7 @@ class SolicitudesViewModelTest : StringSpec({
     "el técnico registra la solución y la solicitud queda Resuelta" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
             viewModel.establecerUsuario(tecnico)
             viewModel.seleccionar(2)
@@ -310,7 +354,7 @@ class SolicitudesViewModelTest : StringSpec({
     "el cliente confirma la resolución" {
         runTest(dispatcher) {
             val fakeRepository = crearRepositorioFalso()
-            val viewModel = SolicitudesViewModel(fakeRepository)
+            val viewModel = crearViewModel(fakeRepository)
             advanceUntilIdle()
             viewModel.establecerUsuario(cliente1)
             viewModel.seleccionar(3)
@@ -324,7 +368,7 @@ class SolicitudesViewModelTest : StringSpec({
 
     "cerrarSesion deja el listado vacío" {
         runTest(dispatcher) {
-            val viewModel = SolicitudesViewModel(crearRepositorioFalso())
+            val viewModel = crearViewModel()
             advanceUntilIdle()
             viewModel.establecerUsuario(admin)
 
@@ -332,6 +376,79 @@ class SolicitudesViewModelTest : StringSpec({
 
             viewModel.estado.value.usuario shouldBe null
             viewModel.estado.value.visibles.size shouldBe 0
+        }
+    }
+    "si el servidor rechaza el cambio se muestra el error" {
+        runTest(dispatcher) {
+            val fakeRepository = crearRepositorioFalso()
+            coEvery { fakeRepository.guardarCambio(any()) } returns Result.failure(SinConexionException())
+            val viewModel = crearViewModel(fakeRepository)
+            advanceUntilIdle()
+            viewModel.establecerUsuario(coordinador)
+            viewModel.seleccionar(1)
+
+            viewModel.onTomarEnRevision()
+            advanceUntilIdle()
+
+            viewModel.estado.value.mensaje shouldBe "No se guardó el cambio: ${SinConexionException().message}"
+            viewModel.estado.value.mensajeEsError shouldBe true
+        }
+    }
+
+    "el coordinador asigna con la lista de técnicos del servidor" {
+        runTest(dispatcher) {
+            val fakeRepository = crearRepositorioFalso()
+            val viewModel = crearViewModel(fakeRepository)
+            advanceUntilIdle()
+            viewModel.establecerUsuario(coordinador)
+            advanceUntilIdle()
+            viewModel.seleccionar(2)
+
+            viewModel.onAsignar("Sofía Técnica")
+            advanceUntilIdle()
+
+            coVerify { fakeRepository.guardarCambio(match { it.solicitud.responsableCorreo == "tecnico2@demo.test" }) }
+        }
+    }
+
+    "el QR abre la solicitud si el usuario tiene acceso" {
+        runTest(dispatcher) {
+            val viewModel = crearViewModel()
+            advanceUntilIdle()
+            viewModel.establecerUsuario(cliente1)
+
+            viewModel.abrirPorCodigoQr("SOL-0003") shouldBe true
+            viewModel.estado.value.seleccionada?.id shouldBe 3
+
+            // SOL-0002 es de otro cliente
+            viewModel.abrirPorCodigoQr("SOL-0002") shouldBe false
+            viewModel.abrirPorCodigoQr("texto cualquiera") shouldBe false
+            viewModel.estado.value.mensajeEsError shouldBe true
+        }
+    }
+
+    "solo el administrador puede eliminar una solicitud terminada" {
+        runTest(dispatcher) {
+            val terminadas = listOf(solicitud(9, cliente1, Estados.CANCELADA))
+            val fakeRepository = crearRepositorioFalso()
+            every { fakeRepository.obtenerSolicitudes() } returns flowOf(terminadas)
+            val viewModel = crearViewModel(fakeRepository)
+            advanceUntilIdle()
+
+            viewModel.establecerUsuario(coordinador)
+            viewModel.seleccionar(9)
+            viewModel.onEliminar { }
+            advanceUntilIdle()
+            coVerify(exactly = 0) { fakeRepository.eliminarSolicitud(any()) }
+
+            viewModel.establecerUsuario(admin)
+            viewModel.seleccionar(9)
+            var eliminada = false
+            viewModel.onEliminar { eliminada = true }
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { fakeRepository.eliminarSolicitud(9) }
+            eliminada shouldBe true
         }
     }
 })

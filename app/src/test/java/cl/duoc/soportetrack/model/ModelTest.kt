@@ -1,47 +1,5 @@
-package cl.duoc.soportetrack
+package cl.duoc.soportetrack.model
 
-import cl.duoc.soportetrack.model.Categorias
-import cl.duoc.soportetrack.model.DatosFicticios
-import cl.duoc.soportetrack.model.EvidenciasFicticias
-import cl.duoc.soportetrack.model.Estados
-import cl.duoc.soportetrack.model.Perfiles
-import cl.duoc.soportetrack.model.adjuntarEvidencia
-import cl.duoc.soportetrack.model.agregarComentario
-import cl.duoc.soportetrack.model.avisosPara
-import cl.duoc.soportetrack.model.cancelarSolicitud
-import cl.duoc.soportetrack.model.clasificar
-import cl.duoc.soportetrack.model.formatearFecha
-import cl.duoc.soportetrack.model.generarAvisos
-import cl.duoc.soportetrack.model.registrarAvance
-import cl.duoc.soportetrack.model.responderInformacion
-import cl.duoc.soportetrack.model.solicitarInformacion
-import cl.duoc.soportetrack.model.validarEvidencia
-import cl.duoc.soportetrack.model.FiltrosSolicitud
-import cl.duoc.soportetrack.model.LoginUiState
-import cl.duoc.soportetrack.model.NuevaSolicitudUiState
-import cl.duoc.soportetrack.model.Prioridades
-import cl.duoc.soportetrack.model.ResultadoLogin
-import cl.duoc.soportetrack.model.SolicitudEntity
-import cl.duoc.soportetrack.model.asignarResponsable
-import cl.duoc.soportetrack.model.autenticarUsuario
-import cl.duoc.soportetrack.model.calcularResumen
-import cl.duoc.soportetrack.model.cerrarSolicitud
-import cl.duoc.soportetrack.model.confirmarResolucion
-import cl.duoc.soportetrack.model.construirMensajeWhatsApp
-import cl.duoc.soportetrack.model.crearSolicitud
-import cl.duoc.soportetrack.model.definirPrioridad
-import cl.duoc.soportetrack.model.esAtrasada
-import cl.duoc.soportetrack.model.filtrarSolicitudes
-import cl.duoc.soportetrack.model.formularioValido
-import cl.duoc.soportetrack.model.generarCodigo
-import cl.duoc.soportetrack.model.iniciarTrabajo
-import cl.duoc.soportetrack.model.loginValido
-import cl.duoc.soportetrack.model.registrarSolucion
-import cl.duoc.soportetrack.model.solicitarReapertura
-import cl.duoc.soportetrack.model.solicitudesPermitidas
-import cl.duoc.soportetrack.model.tomarEnRevision
-import cl.duoc.soportetrack.model.validarLogin
-import cl.duoc.soportetrack.model.validarNuevaSolicitud
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
@@ -51,6 +9,8 @@ class ModelTest : StringSpec({
     val cliente = DatosFicticios.usuarios.find { it.correo == "cliente1@demo.test" }!!
     val otroCliente = DatosFicticios.usuarios.find { it.correo == "cliente2@demo.test" }!!
     val admin = DatosFicticios.usuarios.find { it.correo == "admin@demo.test" }!!
+    val coordinador = DatosFicticios.usuarios.find { it.correo == "coordinador@demo.test" }!!
+    val tecnicos = DatosFicticios.tecnicos()
     val tecnico = DatosFicticios.usuarios.find { it.correo == "tecnico1@demo.test" }!!
     val hora = 60L * 60L * 1000L
 
@@ -62,7 +22,7 @@ class ModelTest : StringSpec({
     )
 
     fun solicitudBase(estado: String = Estados.RECIBIDA): SolicitudEntity =
-        crearSolicitud(formularioCompleto, cliente, "SOL-0001", 0L).copy(id = 1, estado = estado)
+        crearSolicitud(formularioCompleto, cliente, 0L).copy(id = 1, codigo = "SOL-0001", estado = estado)
 
     // ----- Login -----
 
@@ -103,13 +63,15 @@ class ModelTest : StringSpec({
         validarNuevaSolicitud(conVideo).evidencia shouldBe "Formato no permitido. Solo se aceptan PNG, JPG o PDF"
     }
 
-    "generarCodigo crea un identificador correlativo" {
-        generarCodigo(null) shouldBe "SOL-0001"
-        generarCodigo(41) shouldBe "SOL-0042"
+    "extraerCodigoQr acepta solo códigos de SoporteTrack" {
+        extraerCodigoQr("SOL-0042") shouldBe "SOL-0042"
+        extraerCodigoQr("  sol-0007 ") shouldBe "SOL-0007"
+        extraerCodigoQr("https://otra-pagina.cl") shouldBe null
+        extraerCodigoQr(null) shouldBe null
     }
 
     "la solicitud nueva comienza en estado Recibida con fecha de creación" {
-        val nueva = crearSolicitud(formularioCompleto, cliente, "SOL-0005", 1000L)
+        val nueva = crearSolicitud(formularioCompleto, cliente, 1000L)
         nueva.estado shouldBe Estados.RECIBIDA
         nueva.fechaCreacion shouldBe 1000L
     }
@@ -130,12 +92,12 @@ class ModelTest : StringSpec({
 
     "el cliente no puede asignar responsables" {
         val enRevision = solicitudBase(Estados.EN_REVISION).copy(prioridad = Prioridades.ALTA)
-        asignarResponsable(enRevision, cliente, tecnico.nombre, 0L).isFailure shouldBe true
+        asignarResponsable(enRevision, cliente, tecnico.nombre, tecnicos, 0L).isFailure shouldBe true
     }
 
     "no se puede asignar sin prioridad definida" {
         val enRevision = solicitudBase(Estados.EN_REVISION)
-        asignarResponsable(enRevision, admin, tecnico.nombre, 0L).isFailure shouldBe true
+        asignarResponsable(enRevision, admin, tecnico.nombre, tecnicos, 0L).isFailure shouldBe true
     }
 
     // ----- Flujo completo -----
@@ -146,9 +108,9 @@ class ModelTest : StringSpec({
         r1.evento.estadoNuevo shouldBe Estados.EN_REVISION
 
         val r2 = definirPrioridad(r1.solicitud, admin, Prioridades.ALTA, 2L).getOrThrow()
-        val r3 = asignarResponsable(r2.solicitud, admin, tecnico.nombre, 3L).getOrThrow()
+        val r3 = asignarResponsable(r2.solicitud, coordinador, tecnico.nombre, tecnicos, 3L).getOrThrow()
         r3.solicitud.estado shouldBe Estados.ASIGNADA
-        r3.evento.usuarioNombre shouldBe admin.nombre
+        r3.evento.usuarioNombre shouldBe coordinador.nombre
 
         val r4 = iniciarTrabajo(r3.solicitud, tecnico, 4L).getOrThrow()
         val r5 = registrarSolucion(r4.solicitud, tecnico, "Se corrigió la configuración del formulario", 5L).getOrThrow()
@@ -250,13 +212,69 @@ class ModelTest : StringSpec({
         cancelada.solicitud.motivoCancelacion shouldBe "El cliente desistió del cambio"
     }
 
-    "los avisos llegan al cliente, al responsable y al administrador según corresponda" {
+    "los avisos llegan al cliente, al responsable y a la gestión según corresponda" {
         val asignada = solicitudBase(Estados.ASIGNADA).copy(responsableCorreo = tecnico.correo)
         val avisos = generarAvisos(asignada, "Trabajo iniciado", tecnico, true, 1L)
-        avisos.map { it.destinatario } shouldBe listOf(cliente.correo, Perfiles.ADMINISTRADOR)
+        avisos.map { it.destinatario } shouldBe listOf(cliente.correo, Perfiles.GESTION)
 
         avisosPara(avisos, admin).size shouldBe 1
+        avisosPara(avisos, coordinador).size shouldBe 1
+        avisosPara(avisos, tecnico).size shouldBe 0
         avisosPara(avisos, cliente).size shouldBe 1
         formatearFecha(0L) shouldBe "-"
+    }
+    // ----- POO: herencia y polimorfismo de los roles -----
+
+    "cada perfil entrega su propio Rol (polimorfismo)" {
+        rolDe(Perfiles.CLIENTE).puedeCrearSolicitudes() shouldBe true
+        rolDe(Perfiles.TECNICO).puedeCrearSolicitudes() shouldBe false
+        rolDe(Perfiles.COORDINADOR).esGestor() shouldBe true
+        rolDe(Perfiles.COORDINADOR).puedeGestionarUsuarios() shouldBe false
+        rolDe(Perfiles.ADMINISTRADOR).puedeGestionarUsuarios() shouldBe true
+        rolDe("Desconocido").nombre shouldBe Perfiles.CLIENTE
+    }
+
+    "el administrador hereda del coordinador" {
+        val rol = admin.rol()
+        (rol is RolCoordinador) shouldBe true
+        rol.esGestor() shouldBe true
+        rol.puedeVerResumen() shouldBe true
+        rol.puedeEliminarSolicitudes() shouldBe true
+    }
+
+    "solo el administrador elimina, y solo solicitudes terminadas" {
+        val cerrada = solicitudBase(Estados.CERRADA)
+        validarAccion(cerrada, admin, Acciones.ELIMINAR) shouldBe null
+        validarAccion(cerrada, coordinador, Acciones.ELIMINAR) shouldBe "Tu perfil no puede realizar esta acción"
+        (validarAccion(solicitudBase(Estados.EN_PROCESO), admin, Acciones.ELIMINAR) != null) shouldBe true
+    }
+
+    "el coordinador gestiona igual que el administrador" {
+        val s = solicitudBase()
+        tomarEnRevision(s, coordinador, 1L).isSuccess shouldBe true
+        solicitudesPermitidas(listOf(s), coordinador).size shouldBe 1
+    }
+
+    // ----- Conversión entre Room y el microservicio -----
+
+    "una solicitud se convierte a DTO y vuelve igual" {
+        val original = solicitudBase(Estados.ASIGNADA).copy(prioridad = Prioridades.ALTA)
+        original.aDto().aEntidad() shouldBe original
+    }
+
+    "las fechas de la API externa se muestran en formato chileno" {
+        formatearFechaFeriado("2026-12-25") shouldBe "25/12/2026"
+        formatearFechaFeriado("fecha rara") shouldBe "fecha rara"
+    }
+
+    "la foto se convierte en evidencia con tipo y tamaño en KB" {
+        val foto = evidenciaDesdeFoto("foto_1.jpeg", 2048L, "file:///foto_1.jpeg")
+        foto.tipo shouldBe "jpg"
+        foto.tamanoKb shouldBe 2
+        validarEvidencia(foto) shouldBe null
+    }
+
+    "el catálogo de respaldo tiene los servicios locales" {
+        catalogoDeRespaldo().map { it.nombre } shouldBe Servicios.todos
     }
 })
